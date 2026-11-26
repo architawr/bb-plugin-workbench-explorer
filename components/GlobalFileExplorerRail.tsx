@@ -20,7 +20,6 @@ import { RAIL_EVENT, initializeRailOpen, writeStoredOpen } from "@/lib/rail-stat
 import { getFindInFolder, subscribeFindInFolder } from "@/lib/find-in-folder";
 import { useRailWidthPx } from "@/lib/rail-width";
 import { useWindowFrame } from "@/lib/window-frame";
-import { TitleBarFileExplorerToggle } from "@/components/TitleBarFileExplorerToggle";
 import type { RootChoice } from "../shared";
 import type { rpcContract } from "../contract";
 
@@ -177,13 +176,12 @@ export function GlobalFileExplorerRail() {
   }, [compact, insetHolderId, railOpen]);
 
   if (!ready) return null;
-  // BB's desktop window is framed: a full-width title bar (z-index 44) sits
-  // over the top of the window. The rail starts below it as a card of its own,
-  // and its toggle joins BB's title-bar buttons, so nothing the user can click
-  // is left underneath the title bar.
+  // BB's desktop window is framed: a title bar sits over the top of the
+  // window. The rail starts below it as a card of its own, so nothing the
+  // user can click is left underneath the title bar. The show/hide button is
+  // in the thread header (FileExplorerHeaderAction), where BB lays it out.
   const framed = frame !== null && !compact;
   return <>
-    {framed ? <TitleBarFileExplorerToggle open={railOpen} /> : null}
     <ConfirmHost />
     <QuickOpen root={chosen?.workspace ?? null} />
     {createPortal(

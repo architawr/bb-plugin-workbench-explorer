@@ -39,7 +39,7 @@ BB keeps ⌘P (its own *Quick open file*) and ⇧⌘E; every key above can be re
 ## Layout
 
 - The explorer is a rail on the right of the window, kept across threads. A folder selector pins a project source or a thread workspace; project threads follow their own checkout.
-- In BB's desktop window the rail sits below the title bar as a card of its own, and its show/hide button joins the title-bar buttons.
+- In BB's desktop window the rail sits below the title bar as a card of its own. Its show/hide button is in the thread header, beside BB's own panel buttons; on New Thread it is in the composer.
 - Drag the rail's left edge to resize it; double-click to reset.
 - Paths written in chat get a button that reveals them in the tree, bare file names included.
 
@@ -48,7 +48,7 @@ BB keeps ⌘P (its own *Quick open file*) and ⇧⌘E; every key above can be re
 - Files and folders take VS Code's Git colours: amber **M** for modified, green **U**/**A** for new, red **D** for deleted, purple **!** for conflicts. A folder holding changes takes the most pressing colour beneath it and ends with a dot. The status is re-read every 3 seconds while the window is visible.
 - The **Changes** tab lists every uncommitted file under the pinned folder. Click one for its diff against HEAD in a BB panel tab (Inline or Side by side); **Open** opens the file itself.
 - File and folder icons are the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, see `vendor/material-icon-theme/LICENSE`), resolved the way VS Code does. Regenerate them with `python3 -I scripts/gen-material-icons.py <unpacked material-icon-theme package>`.
-- In BB's desktop window the rail sits below the title bar, and its show/hide button joins the title-bar buttons. **Explorer: show or hide** in the command palette toggles it (default ⌘B).
+- **Explorer: show or hide** in the command palette toggles it (default ⌘B).
 
 ## Finding things
 

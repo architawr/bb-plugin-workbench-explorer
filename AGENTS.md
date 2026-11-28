@@ -331,6 +331,7 @@ e
 |`src/host-search.test.ts`|Host search via ripgrep: line/column mapping, options, ignored folders, binaries, limit, fallback|
 | `src/text-match.test.ts` | Regex/text matching (literal, case, whole-word, regex) |
 | `src/pool.test.ts` | Bounded concurrency mapLimit |
+| `src/host-watch.test.ts` | Calls to hosts bb reports as offline are skipped until they connect |
 | `lib/rail-state.test.ts` | Rail open/closed state persistence |
 | `lib/timed-cache.test.ts` | TTL cache behavior |
 | `lib/surface-navigation.test.ts` | Surface navigation registration |

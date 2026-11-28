@@ -26,12 +26,24 @@ import {
   type HostFileStore,
 } from "./src/search-in-files";
 
+import { createHostWatch } from "./src/host-watch";
+
 export { rpcContract } from "./contract";
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
   bb.log.info("loaded");
   registerMaterialIconRoute(bb);
-  const host = bb.hosts.experimental_client({ contract: hostContract });
+  const hostClient = bb.hosts.experimental_client({ contract: hostContract });
+  // A host bb reports as offline (a laptop that sleeps or drops off the network) answers every call with
+  // an error after a wait; fail those calls at once instead of sending them to it.
+  const hostWatch = createHostWatch(bb);
+  bb.onDispose(() => hostWatch.dispose());
+  const guardedCall = ((method: string, input: unknown, options: { hostId: string }) =>
+    hostWatch.connected(options.hostId)
+      ? (hostClient.call as (m: string, i: unknown, o: { hostId: string }) => Promise<unknown>).call(hostClient, method, input, options)
+      : Promise.reject(new Error("Host is not connected"))) as typeof hostClient.call;
+  // Everything else (signals, worker exits) still goes straight to bb's client.
+  const host = Object.create(hostClient, { call: { value: guardedCall } }) as typeof hostClient;
   const probe: PathProbe = (hostId, rootPath, relativePath) =>
     host.call("statPath", { rootPath, relativePath }, { hostId });
   const onThisComputer = async (rootId: string): Promise<boolean> => {

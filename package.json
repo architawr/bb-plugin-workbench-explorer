@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-workbench-explorer",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "engines": {
     "bb": ">=0.43.4",
@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Workbench Explorer",
-    "description": "A VS Code-style file explorer pinned beside every BB thread: git status colours and diffs, Material icons, Quick Open (⌘E), search and replace with preview, keyboard navigation, drag and drop, and delete to Trash with undo.",
+    "description": "A VS Code-style file explorer pinned beside every BB thread: git status colours and diffs, Material icons, Quick Open (\u2318E), search and replace with preview, keyboard navigation, drag and drop, and delete to Trash with undo.",
     "branding": {
       "icon": "./assets/icon.svg"
     },

@@ -138,12 +138,20 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     const raw = typeof values.ignoredFolders === "string" ? values.ignoredFolders : "";
     return new Set(raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
   };
+  const GIT_STATUS_TTL_MS = 3_000;
+  type GitStatusOut = Awaited<ReturnType<typeof host.call<"gitStatus">>>;
+  const gitStatusCache = new Map<string, { at: number; value: GitStatusOut }>();
+  const gitStatusInFlight = new Map<string, Promise<GitStatusOut>>();
+  const invalidateRoot = (rootId: string): void => {
+    invalidateRoot(rootId);
+    gitStatusCache.delete(rootId);
+  };
   bb.rpc.register(rpcContract, {
     listRootChoices: async (input) => ({
       choices: await listRootChoices(bb, input, await getTreeRoot()),
     }),
     resolveInRoot: async (input) =>
-      resolveInRoot(bb, input, getSearchRoots, probe, await getIgnoredDirs()),
+      resolveInRoot(bb, input, getSearchRoots, probe, await getIgnoredDirs(), hostWatch.connected),
     searchFilesInRoot: async (input) =>
       searchFilesInRoot(bb, input, await getIgnoredDirs()),
     workspaceForThread: async ({ threadId }) =>
@@ -152,7 +160,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       workspaceForProject(bb, projectId, await getTreeRoot()),
     resolveInWorkspace: async (input) => {
       const ignoredDirs = await getIgnoredDirs();
-      const result = await resolveInWorkspace(bb, input, getSearchRoots, probe, ignoredDirs);
+      const result = await resolveInWorkspace(bb, input, getSearchRoots, probe, ignoredDirs, hostWatch.connected);
       bb.log.info(
         `reveal ${JSON.stringify(input.path)} -> ${
           result.ok ? `${result.relativePath} (root ${result.root?.rootName ?? "thread"})` : result.message
@@ -166,7 +174,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     resolvePaths: async (input) => {
       const ignoredDirs = await getIgnoredDirs();
-      const result = await resolvePaths(bb, input, getSearchRoots, probe, ignoredDirs);
+      const result = await resolvePaths(bb, input, getSearchRoots, probe, ignoredDirs, hostWatch.connected);
       bb.log.info(
         `resolvePaths: ${input.paths.length} candidates -> ${result.known.length} known`,
       );
@@ -174,7 +182,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     searchFiles: async (input) => {
       const ignoredDirs = await getIgnoredDirs();
-      const result = await searchFiles(bb, input, getSearchRoots, ignoredDirs);
+      const result = await searchFiles(bb, input, getSearchRoots, ignoredDirs, hostWatch.connected);
       bb.log.info(
         `searchFiles ${JSON.stringify(input.query)} -> ${result.hits.length} hits`,
       );
@@ -182,7 +190,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     resolveFileAnchors: async (input) => {
       const ignoredDirs = await getIgnoredDirs();
-      const result = await resolveFileAnchors(bb, input, getSearchRoots, probe, ignoredDirs);
+      const result = await resolveFileAnchors(bb, input, getSearchRoots, probe, ignoredDirs, hostWatch.connected);
       for (const fix of result.fixes) {
         bb.log.info(`anchor fix ${JSON.stringify(fix.text)}: ${fix.href} -> ${fix.absolutePath}`);
       }
@@ -200,17 +208,17 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     createFile: async (input) => {
       const result = await createFile(bb, host, input);
-      if (result.ok) invalidateListings(input.rootId);
+      if (result.ok) invalidateRoot(input.rootId);
       return result;
     },
     createFolder: async (input) => {
       const result = await createFolder(bb, host, input);
-      if (result.ok) invalidateListings(input.rootId);
+      if (result.ok) invalidateRoot(input.rootId);
       return result;
     },
     deleteEntry: async (input) => {
       const result = await deleteEntry(bb, host, input);
-      if (result.ok) invalidateListings(input.rootId);
+      if (result.ok) invalidateRoot(input.rootId);
       return result;
     },
     restoreEntry: async ({ rootId, relativePath, trashedPath }) => {
@@ -222,7 +230,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       } catch (cause) {
         return { ok: false as const, message: cause instanceof Error ? cause.message : "Could not restore the item." };
       }
-      invalidateListings(rootId);
+      invalidateRoot(rootId);
       return { ok: true as const };
     },
     copyEntry: async ({ rootId, relativePath, destinationDirectory }) => {
@@ -231,7 +239,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       try {
         const result = await host.call("copyPath", { rootPath: root.rootPath, relativePath, destinationDirectory }, { hostId: root.hostId });
         if (!result.ok || result.relativePath === null) return { ok: false as const, message: result.message ?? "Could not copy the item." };
-        invalidateListings(rootId);
+        invalidateRoot(rootId);
         return { ok: true as const, relativePath: result.relativePath };
       } catch (cause) {
         return { ok: false as const, message: cause instanceof Error ? cause.message : "Could not copy the item." };
@@ -239,12 +247,12 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     moveEntry: async (input) => {
       const result = await moveEntry(bb, host, input);
-      if (result.ok) invalidateListings(input.rootId);
+      if (result.ok) invalidateRoot(input.rootId);
       return result;
     },
     renameEntry: async (input) => {
       const result = await renameEntry(bb, host, input);
-      if (result.ok) invalidateListings(input.rootId);
+      if (result.ok) invalidateRoot(input.rootId);
       return result;
     },
     quickOpen: async ({ rootId, query, limit }) => {
@@ -262,8 +270,27 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     gitStatus: async ({ rootId }) => {
       const root = resolveRoot(rootId);
-      if (root === undefined) return { isRepository: false, entries: [], truncated: false };
-      return host.call("gitStatus", { rootPath: root.rootPath }, { hostId: root.hostId });
+      if (root === undefined || !hostWatch.connected(root.hostId)) {
+        return { isRepository: false, entries: [], truncated: false };
+      }
+      const cached = gitStatusCache.get(rootId);
+      if (cached !== undefined && Date.now() - cached.at < GIT_STATUS_TTL_MS) {
+        return cached.value;
+      }
+      let pending = gitStatusInFlight.get(rootId);
+      if (pending === undefined) {
+        pending = host.call("gitStatus", { rootPath: root.rootPath }, { hostId: root.hostId })
+          .then((value) => {
+            gitStatusCache.set(rootId, { at: Date.now(), value });
+            return value;
+          })
+          .catch(() => ({ isRepository: false, entries: [], truncated: false }))
+          .finally(() => {
+            if (gitStatusInFlight.get(rootId) === pending) gitStatusInFlight.delete(rootId);
+          });
+        gitStatusInFlight.set(rootId, pending);
+      }
+      return pending;
     },
     gitDiff: async ({ rootId, relativePath }) => {
       const root = resolveRoot(rootId);
@@ -305,7 +332,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         input,
       );
       if (result.ok) {
-        invalidateListings(input.rootId);
+        invalidateRoot(input.rootId);
         bb.log.info(
           `replaceInFiles ${JSON.stringify(input.query)} -> ${result.totalReplaced} replacements in ${result.files.length} files`,
         );

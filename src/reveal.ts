@@ -16,8 +16,10 @@ import { workspaceForThread } from "./workspace";
 
 const localHostIds = new WeakMap<BbPluginApi, Promise<string | null>>();
 
-/** The name index reads this server's filesystem; never attribute it to a different host. */
-async function localIndexRoots(bb: BbPluginApi, roots: RevealRoot[]): Promise<RevealRoot[]> {
+export type HostConnected = (hostId: string) => boolean;
+const alwaysConnected: HostConnected = () => true;
+
+async function getPrimaryHostId(bb: BbPluginApi): Promise<string | null> {
   let known = localHostIds.get(bb);
   if (known === undefined) {
     known = bb.sdk.system.config().then(
@@ -29,7 +31,12 @@ async function localIndexRoots(bb: BbPluginApi, roots: RevealRoot[]): Promise<Re
     );
     localHostIds.set(bb, known);
   }
-  const primaryHostId = await known;
+  return known;
+}
+
+/** The name index reads this server's filesystem; never attribute it to a different host. */
+async function localIndexRoots(bb: BbPluginApi, roots: RevealRoot[]): Promise<RevealRoot[]> {
+  const primaryHostId = await getPrimaryHostId(bb);
   return roots.filter((root) => root.hostId === primaryHostId);
 }
 
@@ -160,11 +167,13 @@ async function searchByName(
   workspace: Workspace,
   relativePath: string,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<Resolved | null> {
   if (relativePath.includes("/")) return null;
   const name = path.basename(relativePath);
   if (name === "" || !hasFileExtension(name)) return null;
   if (workspace.environmentId === null) return null;
+  if (!isHostConnected(workspace.hostId)) return null;
   let response;
   try {
     response = await bb.sdk.environments.paths({
@@ -198,7 +207,9 @@ export async function resolveOne(
   raw: string,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<Resolved | null> {
+  if (!isHostConnected(workspace.hostId)) return null;
   const relativePath = toWorkspaceRelative(workspace.rootPath, raw);
   if (relativePath === null) return null;
 
@@ -211,7 +222,7 @@ export async function resolveOne(
     const ancestor = await nearestAncestor(probe, workspace.hostId, root, spelling);
     if (ancestor !== null) return ancestor;
   }
-  return searchByName(bb, workspace, relativePath, ignoredDirs);
+  return searchByName(bb, workspace, relativePath, ignoredDirs, isHostConnected);
 }
 
 export async function resolveInWorkspace(
@@ -220,6 +231,7 @@ export async function resolveInWorkspace(
   getSearchRoots: SearchRootsGetter,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<RevealResult> {
   probe = resilientProbe(bb, probe);
   const result = await workspaceForThread(bb, input.threadId);
@@ -228,7 +240,7 @@ export async function resolveInWorkspace(
   }
   const workspace = result.workspace;
 
-  const resolved = await resolveOne(bb, workspace, input.path, probe, ignoredDirs);
+  const resolved = await resolveOne(bb, workspace, input.path, probe, ignoredDirs, isHostConnected);
   if (resolved !== null && !resolved.ancestor) {
     return {
       ok: true,
@@ -249,6 +261,7 @@ export async function resolveInWorkspace(
     getSearchRoots,
     probe,
     ignoredDirs,
+    isHostConnected,
   );
   if (elsewhere !== null && !elsewhere.ancestor) {
     return {
@@ -274,6 +287,7 @@ export async function resolveInRoot(
   getSearchRoots: SearchRootsGetter,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<RevealResult> {
   probe = resilientProbe(bb, probe);
   const root = resolveRoot(input.rootId);
@@ -285,20 +299,20 @@ export async function resolveInRoot(
     rootName: path.basename(root.rootPath) || root.rootPath,
     rootId: input.rootId,
   };
-  const here = await resolveOne(bb, workspace, input.path, probe, ignoredDirs);
+  const here = await resolveOne(bb, workspace, input.path, probe, ignoredDirs, isHostConnected);
   if (here !== null && !here.ancestor) {
     return { ok: true, relativePath: here.relativePath, isDirectory: here.isDirectory, root: null };
   }
   // An absolute path names one specific folder; check it before fuzzy name matches.
   if (path.isAbsolute(expandHome(input.path))) {
-    const exactElsewhere = await findOutsideWorkspace(bb, root.rootPath, root.hostId, input.path, getSearchRoots, probe, ignoredDirs);
+    const exactElsewhere = await findOutsideWorkspace(bb, root.rootPath, root.hostId, input.path, getSearchRoots, probe, ignoredDirs, isHostConnected);
     if (exactElsewhere !== null && !exactElsewhere.ancestor) {
       return { ok: true, relativePath: exactElsewhere.relativePath, isDirectory: exactElsewhere.isDirectory, root: exactElsewhere.root };
     }
   }
   const roots = [
     { hostId: root.hostId, rootPath: root.rootPath, rootName: workspace.rootName, rootId: input.rootId },
-    ...(await candidateRoots(bb, root.rootPath, root.hostId, getSearchRoots, ignoredDirs)),
+    ...(await candidateRoots(bb, root.rootPath, root.hostId, getSearchRoots, ignoredDirs, isHostConnected)),
   ];
   const named = input.path.includes("/") ? null : await findByName(await localIndexRoots(bb, roots), input.path, ignoredDirs);
   if (named !== null) {
@@ -307,7 +321,7 @@ export async function resolveInRoot(
       return { ok: true, relativePath: named.relativePath, isDirectory: verified.isDirectory, root: named.root };
     }
   }
-  const elsewhere = await findOutsideWorkspace(bb, root.rootPath, root.hostId, input.path, getSearchRoots, probe, ignoredDirs);
+  const elsewhere = await findOutsideWorkspace(bb, root.rootPath, root.hostId, input.path, getSearchRoots, probe, ignoredDirs, isHostConnected);
   if (elsewhere !== null && !elsewhere.ancestor) {
     return { ok: true, relativePath: elsewhere.relativePath, isDirectory: elsewhere.isDirectory, root: elsewhere.root };
   }
@@ -339,6 +353,7 @@ export async function searchFiles(
   input: { threadId: string; query: string; limit: number },
   getSearchRoots: SearchRootsGetter,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<{ hits: SearchHit[] }> {
   const result = await workspaceForThread(bb, input.threadId);
   if (!result.ok) return { hits: [] };
@@ -358,6 +373,7 @@ export async function searchFiles(
       workspace.hostId,
       getSearchRoots,
       ignoredDirs,
+      isHostConnected,
     )),
   ];
 
@@ -427,6 +443,7 @@ export async function resolvePaths(
   getSearchRoots: SearchRootsGetter,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<{ known: string[] }> {
   probe = resilientProbe(bb, probe);
   const result = await workspaceForThread(bb, input.threadId);
@@ -438,7 +455,7 @@ export async function resolvePaths(
   // stat storm. A few at a time still answers the whole batch.
   const settled = await mapLimit(input.paths, 4, async (raw) => {
     try {
-      const here = await resolveOne(bb, result.workspace, raw, probe, ignoredDirs);
+      const here = await resolveOne(bb, result.workspace, raw, probe, ignoredDirs, isHostConnected);
       if (here !== null && !here.ancestor) return raw;
       const elsewhere = await findOutsideWorkspace(
         bb,
@@ -448,6 +465,7 @@ export async function resolvePaths(
         getSearchRoots,
         probe,
         ignoredDirs,
+        isHostConnected,
       );
       return elsewhere !== null && !elsewhere.ancestor ? raw : null;
     } catch (cause) {
@@ -489,20 +507,32 @@ export async function resolveFileAnchors(
   getSearchRoots: SearchRootsGetter,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<{ fixes: AnchorFix[] }> {
+  if (input.anchors.length === 0) return { fixes: [] };
   probe = resilientProbe(bb, probe);
   const result = await workspaceForThread(bb, input.threadId);
   if (!result.ok) return { fixes: [] };
   const workspace = result.workspace;
+  if (!isHostConnected(workspace.hostId)) return { fixes: [] };
 
-  const checks = await mapLimit(input.anchors, 4, async (anchor): Promise<AnchorFix | null> => {
-    const existing = await bb.sdk.hosts.pathsExist({
+  // Batch all href existence checks into a single host RPC instead of one per anchor.
+  const uniqueHrefs = [...new Set(input.anchors.map((anchor) => anchor.href))];
+  let existence: Record<string, boolean> = {};
+  try {
+    existence = (await bb.sdk.hosts.pathsExist({
       hostId: workspace.hostId,
-      paths: [anchor.href],
-    });
-    if (existing.existence[anchor.href] === true) return null;
+      paths: uniqueHrefs,
+    })).existence;
+  } catch {
+    return { fixes: [] };
+  }
 
-    const here = await resolveOne(bb, workspace, anchor.text, probe, ignoredDirs);
+  const missingAnchors = input.anchors.filter((anchor) => existence[anchor.href] !== true);
+  if (missingAnchors.length === 0) return { fixes: [] };
+
+  const checks = await mapLimit(missingAnchors, 4, async (anchor): Promise<AnchorFix | null> => {
+    const here = await resolveOne(bb, workspace, anchor.text, probe, ignoredDirs, isHostConnected);
     if (here !== null) {
       const absolutePath = absoluteUnder(workspace.rootPath, here.relativePath);
       if (absolutePath === null || absolutePath === anchor.href) return null;
@@ -523,6 +553,7 @@ export async function resolveFileAnchors(
       getSearchRoots,
       probe,
       ignoredDirs,
+      isHostConnected,
     );
     if (elsewhere === null) return null;
     const absolutePath = absoluteUnder(
@@ -538,9 +569,8 @@ export async function resolveFileAnchors(
       isDirectory: elsewhere.isDirectory,
     };
   });
-  const settled = checks;
   return {
-    fixes: settled.filter((fix): fix is AnchorFix => fix !== null),
+    fixes: checks.filter((fix): fix is AnchorFix => fix !== null),
   };
 }
 
@@ -560,22 +590,27 @@ export async function resolveFileAnchors(
  * rebuilding it per path.
  */
 const ROOTS_TTL_MS = 30_000;
-const rootsCache = new Map<string, { at: number; roots: RevealRoot[] }>();
+const rootsCache = new WeakMap<BbPluginApi, Map<string, { at: number; roots: RevealRoot[] }>>();
+const rootsInFlight = new WeakMap<BbPluginApi, Map<string, Promise<RevealRoot[]>>>();
 
-async function candidateRoots(
+function cacheFor<T>(map: WeakMap<BbPluginApi, Map<string, T>>, bb: BbPluginApi): Map<string, T> {
+  let inner = map.get(bb);
+  if (inner === undefined) {
+    inner = new Map();
+    map.set(bb, inner);
+  }
+  return inner;
+}
+
+async function buildBaseCandidateRoots(
   bb: BbPluginApi,
-  currentRoot: string,
   fallbackHostId: string,
   getSearchRoots: SearchRootsGetter,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected,
 ): Promise<RevealRoot[]> {
-  const cacheKey = `${fallbackHostId}\n${currentRoot}`;
-  const cached = rootsCache.get(cacheKey);
-  if (cached !== undefined && Date.now() - cached.at < ROOTS_TTL_MS) {
-    return cached.roots;
-  }
   const roots: RevealRoot[] = [];
-  const seen = new Set<string>([`${fallbackHostId}\n${currentRoot}`]);
+  const seen = new Set<string>();
   const add = (rootPath: string, rootName: string, hostId: string): void => {
     const key = `${hostId}\n${rootPath}`;
     if (rootPath === "" || seen.has(key)) return;
@@ -587,6 +622,7 @@ async function candidateRoots(
     const projects = await bb.sdk.projects.list({ includePersonal: true });
     for (const project of projects) {
       for (const source of project.sources) {
+        if (!isHostConnected(source.hostId)) continue;
         add(source.path, project.name, source.hostId);
       }
     }
@@ -594,22 +630,92 @@ async function candidateRoots(
     /* project list is a bonus, not a requirement */
   }
 
-  for (const configured of await getSearchRoots()) {
-    add(configured, path.basename(configured), fallbackHostId);
-    let entries;
-    try {
-      entries = (await bb.sdk.hosts.directory({ hostId: fallbackHostId, path: configured })).entries;
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.kind !== "directory" || entry.name.startsWith(".")) continue;
-      if (ignoredDirs.has(entry.name)) continue;
-      add(path.join(configured, entry.name), entry.name, fallbackHostId);
+  if (isHostConnected(fallbackHostId)) {
+    const rawConfigured = await getSearchRoots();
+    if (rawConfigured.length > 0) {
+      let primaryHostId: string | null = null;
+      try {
+        primaryHostId = await getPrimaryHostId(bb);
+      } catch {
+        primaryHostId = null;
+      }
+      // `~` expands using this server's homedir(), which is only valid on the primary host;
+      // sending `/home/bb/Documents` to a remote macOS host always fails with ENOENT.
+      const resolvedConfigured: string[] = [];
+      for (const entry of rawConfigured) {
+        if (entry === "~" || entry.startsWith("~/")) {
+          if (primaryHostId !== null && fallbackHostId !== primaryHostId) continue;
+          resolvedConfigured.push(expandHome(entry));
+        } else {
+          resolvedConfigured.push(entry);
+        }
+      }
+
+      if (resolvedConfigured.length > 0) {
+        let existingPaths: string[] = resolvedConfigured;
+        if (typeof bb.sdk.hosts?.pathsExist === "function") {
+          try {
+            const { existence } = await bb.sdk.hosts.pathsExist({
+              hostId: fallbackHostId,
+              paths: resolvedConfigured,
+            });
+            existingPaths = resolvedConfigured.filter((p) => existence[p] === true);
+          } catch {
+            existingPaths = [];
+          }
+        }
+        for (const configured of existingPaths) {
+          add(configured, path.basename(configured), fallbackHostId);
+          let entries;
+          try {
+            entries = (await bb.sdk.hosts.directory({ hostId: fallbackHostId, path: configured })).entries;
+          } catch {
+            continue;
+          }
+          for (const entry of entries) {
+            if (entry.kind !== "directory" || entry.name.startsWith(".")) continue;
+            if (ignoredDirs.has(entry.name)) continue;
+            add(path.join(configured, entry.name), entry.name, fallbackHostId);
+          }
+        }
+      }
     }
   }
-  rootsCache.set(cacheKey, { at: Date.now(), roots });
   return roots;
+}
+
+async function candidateRoots(
+  bb: BbPluginApi,
+  currentRoot: string,
+  fallbackHostId: string,
+  getSearchRoots: SearchRootsGetter,
+  ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
+): Promise<RevealRoot[]> {
+  const byHost = cacheFor(rootsCache, bb);
+  const inFlightByHost = cacheFor(rootsInFlight, bb);
+  const cached = byHost.get(fallbackHostId);
+  let base: RevealRoot[];
+  if (cached !== undefined && Date.now() - cached.at < ROOTS_TTL_MS) {
+    base = cached.roots;
+  } else {
+    let pending = inFlightByHost.get(fallbackHostId);
+    if (pending === undefined) {
+      pending = buildBaseCandidateRoots(bb, fallbackHostId, getSearchRoots, ignoredDirs, isHostConnected).then(
+        (built) => {
+          byHost.set(fallbackHostId, { at: Date.now(), roots: built });
+          return built;
+        },
+      ).finally(() => {
+        if (inFlightByHost.get(fallbackHostId) === pending) inFlightByHost.delete(fallbackHostId);
+      });
+      inFlightByHost.set(fallbackHostId, pending);
+    }
+    base = await pending;
+  }
+  return base.filter(
+    (root) => !(root.hostId === fallbackHostId && root.rootPath === currentRoot) && isHostConnected(root.hostId),
+  );
 }
 
 /** Supplied by the server, which owns the settings handle. */
@@ -618,7 +724,7 @@ export type SearchRootsGetter = () => Promise<string[]>;
 function normaliseRoots(raw: string): string[] {
   return raw
     .split(/\r?\n/)
-    .map((line) => expandHome(line.trim()))
+    .map((line) => line.trim())
     .filter((line) => line !== "");
 }
 
@@ -659,8 +765,9 @@ async function findOutsideWorkspace(
   getSearchRoots: SearchRootsGetter,
   probe: PathProbe,
   ignoredDirs: Set<string>,
+  isHostConnected: HostConnected = alwaysConnected,
 ): Promise<{ relativePath: string; isDirectory: boolean; root: RevealRoot; ancestor: boolean } | null> {
-  const roots = await candidateRoots(bb, currentRoot, fallbackHostId, getSearchRoots, ignoredDirs);
+  const roots = await candidateRoots(bb, currentRoot, fallbackHostId, getSearchRoots, ignoredDirs, isHostConnected);
 
   // Exact matches everywhere before any nearest-ancestor guess, so a real hit
   // in a later root always beats an approximate one in an earlier root.

@@ -7,7 +7,7 @@ import { createFolder } from "./src/create-folder";
 import { deleteEntry } from "./src/delete-entry";
 import { renameEntry } from "./src/rename-entry";
 import { moveEntry } from "./src/move-entry";
-import { copyTextToClipboard, revealInExplorer } from "./src/os-actions";
+import { copyTextToClipboard } from "./src/os-actions";
 import { resolveRoot } from "./src/roots";
 import { registerMaterialIconRoute } from "./src/material-icons-route";
 import { invalidateListings, listDir } from "./src/listing";
@@ -198,9 +198,17 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     },
     listDir: (input) => listDir(input, ({ hostId, ...request }) =>
       host.call("listDirectory", request, { hostId })),
-    revealInExplorer: async (input) => {
-      if (!await onThisComputer(input.rootId)) return { ok: false, message: "This file is on another computer." };
-      return revealInExplorer(input);
+    // Runs on the machine that owns the root (a paired Mac, say), not on the
+    // BB server, which may be a headless box with no file manager.
+    revealInExplorer: async ({ rootId, relativePath }) => {
+      const root = resolveRoot(rootId);
+      if (root === undefined) return { ok: false as const, message: "This file explorer panel is out of date — reopen it and try again." };
+      try {
+        const result = await host.call("revealPath", { rootPath: root.rootPath, relativePath }, { hostId: root.hostId });
+        return result.ok ? { ok: true as const } : { ok: false as const, message: result.message ?? "Could not reveal the item." };
+      } catch (cause) {
+        return { ok: false as const, message: cause instanceof Error ? cause.message : "Could not reveal the item." };
+      }
     },
     copyTextToClipboard: async (input) => {
       if (!await onThisComputer(input.rootId)) return { ok: false, message: "This file is on another computer." };

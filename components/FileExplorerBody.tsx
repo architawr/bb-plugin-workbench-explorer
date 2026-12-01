@@ -4,6 +4,7 @@ import type { PluginRpcClient } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { FileTypeIcon, FolderTypeIcon } from "@/components/FileTypeIcon";
 import { STATUS_BADGE, STATUS_LABEL, STATUS_TEXT } from "@/lib/git-status";
+import { revealLabel } from "@/lib/reveal-label";
 import { Icon } from "@/components/ui/icon";
 import {
   ContextMenu,
@@ -372,7 +373,7 @@ function TreeRow({
         if (!result.ok) toast.error(result.message);
       })
       .catch(() => {
-        toast.error("Could not open in Explorer.");
+        toast.error("Could not reveal the item.");
       });
   };
 
@@ -594,6 +595,11 @@ function TreeRow({
             event.preventDefault();
           }}
         >
+          <ContextMenuItem onSelect={openInFinder}>
+            <Icon name="FolderOpen" className="size-4" />
+            {revealLabel(workspace.rootPath)}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
           {chatTargets.map((target) => (
             <ContextMenuItem
               key={target.key}
@@ -605,10 +611,6 @@ function TreeRow({
                 : `Add to ${targetLabel(target, activeThreadId)}`}
             </ContextMenuItem>
           ))}
-          <ContextMenuItem onSelect={openInFinder}>
-            <Icon name="FolderOpen" className="size-4" />
-            Open in Explorer
-          </ContextMenuItem>
           {isDir ? (
             <ContextMenuItem onSelect={findInFolder}>
               <Icon name="Search" className="size-4" />
@@ -838,7 +840,7 @@ export function FileExplorerBody({ tree }: { tree: TreeModel }) {
         if (!result.ok) toast.error(result.message);
       })
       .catch(() => {
-        toast.error("Could not open in Explorer.");
+        toast.error("Could not reveal the item.");
       });
   };
 
@@ -900,6 +902,11 @@ export function FileExplorerBody({ tree }: { tree: TreeModel }) {
               event.preventDefault();
             }}
           >
+            <ContextMenuItem onSelect={openInFinder}>
+              <Icon name="FolderOpen" className="size-4" />
+              {revealLabel(workspace.rootPath)}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
             <ContextMenuItem onSelect={createFileInRoot}>
               <Icon name="FileText" className="size-4" />
               Create File
@@ -907,10 +914,6 @@ export function FileExplorerBody({ tree }: { tree: TreeModel }) {
             <ContextMenuItem onSelect={createFolderInRoot}>
               <Icon name="FolderPlus" className="size-4" />
               Create Folder
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={openInFinder}>
-              <Icon name="FolderOpen" className="size-4" />
-              Open in Explorer
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem

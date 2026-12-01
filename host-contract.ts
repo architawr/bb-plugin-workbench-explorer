@@ -69,6 +69,11 @@ export const hostContract = defineRpcContract({
     input: z.object({ rootPath: z.string().min(1), relativePaths: z.array(z.string()).max(1000) }).strict(),
     output: z.object({ ignored: z.array(z.string()) }).strict(),
   },
+  /** Select the item in this machine's file manager (Finder on macOS). */
+  revealPath: {
+    input: z.object({ rootPath: z.string().min(1), relativePath: z.string() }).strict(),
+    output: z.object({ ok: z.boolean(), message: z.string().nullable() }).strict(),
+  },
   removePath: {
     input: z.object({
       rootPath: z.string().min(1),

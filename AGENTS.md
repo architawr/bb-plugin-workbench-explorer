@@ -48,7 +48,8 @@ bun test              # Run the unit tests
 - **`create-folder.ts`** — Create a folder from a user-typed name. Validates, checks collisions, writes via `bb.sdk.files.mkdir`.
 - **`rename-entry.ts`** — Rename a file or folder. Validates name, checks collisions, performs `bb.sdk.files.rename`. The tree root is refused.
 - **`delete-entry.ts`** — Delete a file or folder. The tree root is refused. Folders are removed recursively.
-- **`os-actions.ts`** — OS-level actions: `revealInExplorer` (cross-platform: `open -R` on macOS, `explorer /select` on Windows, `xdg-open` on Linux; WSL-aware) and `copyTextToClipboard` (multiple clipboard backends with fallback).
+- **`os-actions.ts`** — `copyTextToClipboard` (multiple clipboard backends with fallback), run on the BB server.
+- **`host-reveal.ts`** — `revealHostPath`, run by the host entry on the machine that owns the root (`open -R` on macOS, `explorer /select` on Windows, `xdg-open` on Linux; WSL-aware), so a root on a paired Mac reveals in that Mac's Finder even when the BB server is a headless Linux box.
 - **`ignore.ts`** — Skip patterns. Exports `shouldSkip` (checks `SKIP_FILE_NAMES` / ignored dirs against a `TreeEntry`) and `sortEntries` (directories first, then alphabetical).
 - **`git-ignore.ts`** — Git ignore annotation. Uses `git check-ignore -z --stdin` to determine which files are ignored. Returns null set when git is unavailable.
 - **`entry-name.ts`** — Validates user-typed filenames (bare name, no path separators, not `.`/`..`, not empty).
@@ -134,7 +135,7 @@ Three layers of persistence:
 
 - All filesystem operations go through the **host** via `host.call("statPath"/"listDirectory", ...)` or `bb.sdk.hosts.directory`/`bb.sdk.files.*`.
 - Root IDs are server-minted (UUID via `randomUUID`) and map to `{hostId, rootPath}` pairs in a bounded registry (500 entries). Client-supplied rootId, never hostId/rootPath — security: a direct RPC caller cannot point destructive ops at any path.
-- `onThisComputer()` checks if a root is on the primary host before performing OS-level actions (`revealInExplorer`, `copyTextToClipboard`).
+- `onThisComputer()` checks if a root is on the primary host before `copyTextToClipboard`. `revealInExplorer` is forwarded to the root's host (`revealPath` host RPC) instead.
 - `resolveUnderRoot` in `src/paths.ts` provides lexical confinement (`..` rejected) but follows symlinks — a deliberate posture for browsing.
 - `statHostPath` follows symlinks for reveal purposes; `listHostDirectory` follows symlinks in `readdir`/`stat` but skips broken links.
 
@@ -266,7 +267,7 @@ type SearchRootsGetter = () => Promise<string[]>
 | `resolveFileAnchors`  | client→server | Repair dead chat links pointing at wrong workspace                     |
 | `clientLog`           | client→server | Forward browser diagnostics to bb.log                                  |
 | `listDir`             | client→server | List directory with skip patterns + caching                            |
-| `revealInExplorer`    | client→server | Open in system file manager (primary host only)                        |
+| `revealInExplorer`    | client→server | Reveal in the file manager of the root's host (via `revealPath`)       |
 | `copyTextToClipboard` | client→server | Copy text to system clipboard (primary host only)                      |
 | `createFile`          | client→server | Create empty file, return relative path                                |
 | `createFolder`        | client→server | Create folder, return relative path                                    |

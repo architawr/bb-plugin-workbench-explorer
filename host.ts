@@ -5,6 +5,7 @@ import { searchHostInFiles } from "./src/host-search";
 import { hostGitDiff, hostGitStatus } from "./src/host-git-status";
 import { copyHostPath, restoreHostPath, trashHostPath } from "./src/host-trash";
 import { assertSafeRelative } from "./src/paths";
+import { revealHostPath } from "./src/host-reveal";
 import { ignoredChildNames } from "./src/git-ignore";
 
 export default experimental_defineHostEntry({
@@ -16,6 +17,7 @@ export default experimental_defineHostEntry({
     searchInFiles: ({ rootPath, ignoredFolders, ...input }) =>
       searchHostInFiles(rootPath, input, new Set(ignoredFolders)),
     removePath: ({ rootPath, relativePath }) => removeHostPath(rootPath, relativePath),
+    revealPath: ({ rootPath, relativePath }) => revealHostPath(rootPath, relativePath),
     gitStatus: ({ rootPath }) => hostGitStatus(rootPath),
     ignoredPaths: async ({ rootPath, relativePaths }) => ({
       ignored: [...await ignoredChildNames(rootPath, relativePaths)],
